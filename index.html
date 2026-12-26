@@ -29,6 +29,11 @@ svg{width:100%;background:var(--card);border:1px solid var(--line);border-radius
 #pt small{display:block;font-size:.6rem;opacity:.7}
 #pt span{font-size:.7rem;opacity:.7;text-align:center;align-self:center}
 #hint{font-size:.9rem;opacity:.8;margin:4px 0}
+#views{display:flex;flex-direction:column;gap:8px}
+#v3{margin:0}
+#v3 p{margin:4px 0;font-size:.9rem}
+#v3 svg{cursor:grab}
+@media (min-width:800px){body.wide{max-width:1100px}body.wide #views{flex-direction:row;align-items:flex-start}body.wide #views>*{flex:1;min-width:0}}
 </style>
 </head>
 <body>
@@ -38,7 +43,7 @@ svg{width:100%;background:var(--card);border:1px solid var(--line);border-radius
 <div id="ptwrap" hidden><div id="pt"></div></div>
 <div class="row" id="tools"></div>
 <div id="hint"></div>
-<svg id="cv" viewBox="0 0 360 320" aria-label="Area di disegno"></svg>
+<div id="views"><svg id="cv" viewBox="0 0 360 320" aria-label="Area di disegno"></svg><div id="v3" hidden></div></div>
 <div class="row">
 <button id="check" class="on">Controlla</button><button id="undo">Annulla</button><button id="clear">Svuota</button><button id="next">Prossima</button>
 </div>
@@ -217,7 +222,7 @@ function draw(){
 }
 const save=()=>{history.push(JSON.stringify(mol));if(history.length>60)history.shift()};
 const pos=e=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(cv.getScreenCTM().inverse());return{x:Math.min(340,Math.max(20,p.x)),y:Math.min(300,Math.max(20,p.y))}};
-const reset=()=>{$("msg").className="";$("msg").textContent="Disegna la struttura di Lewis, comprese tutte le coppie solitarie.";$("geo").hidden=true};
+const reset=()=>{$("msg").className="";$("msg").textContent="Disegna la struttura di Lewis, comprese tutte le coppie solitarie.";$("geo").hidden=true;hide3d()};
 cv.onpointerdown=e=>{
  const a=e.target.dataset.a,b=e.target.dataset.b,p=pos(e);
  if(a!=null){drag={i:+a,start:p,moved:false};cv.setPointerCapture(e.pointerId);return}
@@ -254,11 +259,180 @@ cv.onpointerup=()=>{
  }
  draw();
 };
+/* ---- 3D view: built from the student's accepted structure with VSEPR directions ---- */
+const S=Math.sin,C=Math.cos,RAD=Math.PI/180;
+const METAL=["Na","K","Ca","Mg"];
+/* ionic radii in pm set the relative sizes of the spheres */
+const IONIC={
+ "NaCl":{cat:["Na⁺",102],an:["Cl⁻",181],text:"Struttura del salgemma: ogni ione è circondato da 6 ioni di segno opposto, ai vertici di un ottaedro."},
+ "MgO":{cat:["Mg²⁺",72],an:["O²⁻",140],text:"Stessa disposizione di NaCl (tipo salgemma): coordinazione 6:6. Le cariche doppie rendono l’attrazione molto più forte."},
+ "KOH":{cat:["K⁺",138],an:["OH⁻",137],text:"Modello semplificato di tipo salgemma, che descrive la forma di alta temperatura; a temperatura ambiente il reticolo è distorto (monoclino)."},
+ "CaCl₂":{cat:["Ca²⁺",100],an:["Cl⁻",181],rutile:true,text:"Struttura tipo rutilo (idealizzata; a temperatura ambiente è leggermente distorta): ogni Ca²⁺ ha 6 ioni Cl⁻ attorno, ogni Cl⁻ ha 3 ioni Ca²⁺. Il rapporto 1:2 rispetta l’elettroneutralità."}
+};
+/* a piece of the crystal: ions, contacts of the central cation, and the edges of the cell */
+function lattice(c){
+ const atoms=[],corners=[];let dim,centre;
+ const put=(ion,p)=>atoms.push([ion[0],...p,ion[1]]);
+ if(c.rutile){
+  const a=6.35,h=4.17,u=.3,A=a/2.82;dim=[A,h/2.82,A];
+  const at=(x,y,z)=>[(x-.5)*A,(z-.5)*h/2.82,(y-.5)*A];
+  for(const x of[0,1])for(const y of[0,1])for(const z of[0,1])put(c.cat,at(x,y,z));
+  centre=atoms.length;put(c.cat,at(.5,.5,.5));
+  for(const z of[0,1]){put(c.an,at(u,u,z));put(c.an,at(1-u,1-u,z))}
+  put(c.an,at(.5+u,.5-u,.5));put(c.an,at(.5-u,.5+u,.5));
+ }else{
+  dim=[2,2,2];
+  for(const x of[-1,0,1])for(const y of[-1,0,1])for(const z of[-1,0,1]){
+   if(!x&&!y&&!z)centre=atoms.length;
+   put((x+y+z)%2?c.an:c.cat,[x,y,z]);
+  }
+ }
+ for(const x of[-1,1])for(const y of[-1,1])for(const z of[-1,1])corners.push([x*dim[0]/2,y*dim[1]/2,z*dim[2]/2]);
+ const edges=[];corners.forEach((p,i)=>corners.forEach((q,j)=>{if(j>i&&p.filter((v,k)=>v!==q[k]).length===1)edges.push([p,q])}));
+ const near=atoms.map((a,i)=>[i,Math.hypot(a[1]-atoms[centre][1],a[2]-atoms[centre][2],a[3]-atoms[centre][3])]).filter(([i])=>atoms[i][0]===c.an[0]).sort((p,q)=>p[1]-q[1]).slice(0,6);
+ return{atoms,bonds:near.map(([i])=>[centre,i,1]),lone:[],edges,ionic:true};
+}
+/* measured bond angles (degrees); all other species are drawn with idealised angles */
+const ANGLE={"H₂O":[104.5,"H–O–H"],"NH₃":[107,"H–N–H"],"H₂S":[92,"H–S–H"],"PH₃":[93.5,"H–P–H"],"O₃":[117,"O–O–O"],"NO₂":[134,"O–N–O"]};
+const LOOK={"Na⁺":["#8e5cc4","#fff",24],Na:["#8e5cc4","#fff"],Mg:["#4f9d8e","#fff"],Ca:["#7a7f87","#fff"],K:["#6b46a8","#fff"],OH:["#d8402f","#fff"],H:["#f2f2f2","#222",17],Be:["#b7d65a","#222",23],B:["#e8a58e","#222",23],C:["#565c60","#fff",24],N:["#3b62d6","#fff",23],O:["#d8402f","#fff",22],F:["#7ccf5a","#222",21],P:["#e88a1f","#222",27],S:["#e6c62f","#222",27],Cl:["#2f9e44","#fff",26],Xe:["#3d9db5","#fff",30]};
+const add=(a,b)=>a.map((v,k)=>v+b[k]),mul=(a,f)=>a.map(v=>v*f),dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const unit=a=>mul(a,1/(Math.hypot(...a)||1)),cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+/* rotate v about unit axis k by angle t */
+const rot=(v,k,t)=>add(add(mul(v,C(t)),mul(cross(k,v),S(t))),mul(k,dot(k,v)*(1-C(t))));
+const ring=(n,y,h,a0=90)=>Array.from({length:n},(_,i)=>{const a=(a0+i*360/n)*RAD;return[h*C(a),y,h*S(a)]});
+/* directions around a centre: bonds first (nb of them), lone pairs or single electrons last */
+function domains(nb,nl,real){
+ const n=nb+nl;let d;
+ if(n<=1)d=[[1,0,0]];
+ else if(n===2)d=[[-1,0,0],[1,0,0]];
+ else if(n===3){
+  if(nb===2){const h=(real||120)/2*RAD;d=[[S(h),-C(h),0],[-S(h),-C(h),0],[0,1,0]]}
+  else d=[[0,1,0],[.866,-.5,0],[-.866,-.5,0]];
+ }else if(n===4){
+  if(nb===3){const q=real?Math.sqrt((1-C(real*RAD))/1.5):.943;d=[...ring(3,-Math.sqrt(1-q*q),q),[0,1,0]]}
+  else if(nb===2){const h=(real||109.47)/2*RAD;d=[[S(h),-C(h),0],[-S(h),-C(h),0],[0,.577,.816],[0,.577,-.816]]}
+  else d=[[0,1,0],...ring(3,-1/3,.943)];
+ }else if(n===5){
+  /* lone pairs are equatorial */
+  const eq=[[1,0,0],[-.5,0,.866],[-.5,0,-.866]],ax=[[0,1,0],[0,-1,0]],lp=eq.slice(0,Math.min(nl,3));
+  d=[...ax,...eq.slice(lp.length),...lp];
+ }else{
+  /* octahedron: two lone pairs take opposite positions */
+  const all=[[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[0,1,0],[0,-1,0]];d=all.slice(0,n);
+ }
+ return d;
+}
+function build(mol,t){
+ const keep=mol.atoms.map((a,i)=>i).filter(i=>!METAL.includes(mol.atoms[i].el));
+ const at=keep.map(i=>mol.atoms[i]),idx=new Map(keep.map((i,k)=>[i,k]));
+ const bonds=mol.bonds.filter(b=>idx.has(b.a)&&idx.has(b.b)).map(b=>[idx.get(b.a),idx.get(b.b),b.o]);
+ const nb=at.map((_,i)=>bonds.filter(b=>b[0]===i||b[1]===i).map(b=>b[0]===i?b[1]:b[0]));
+ /* resonance: equivalent terminal atoms get the average bond order */
+ let resonance=false;
+ at.forEach((_,c)=>{if(nb[c].length<2)return;const groups={};
+  bonds.forEach(b=>{const o=b[0]===c?b[1]:b[1]===c?b[0]:-1;if(o>=0&&nb[o].length===1)(groups[at[o].el]=groups[at[o].el]||[]).push(b)});
+  Object.values(groups).forEach(g=>{if(g.some(b=>b[2]!==g[0][2])){const avg=g.reduce((s,b)=>s+b[2],0)/g.length;g.forEach(b=>b[2]=avg);resonance=true}})});
+ const pos=at.map(()=>null),lone=[],len=(i,j)=>at[i].el==="H"||at[j].el==="H"?1:1.3;
+ const root=at.map((_,i)=>i).sort((a,b)=>nb[b].length-nb[a].length||(at[b].el===t.center)-(at[a].el===t.center))[0];
+ pos[root]=[0,0,0];
+ const queue=[[root,-1]];let centres=0;
+ while(queue.length){
+  const[c,parent]=queue.shift(),kids=nb[c].filter(j=>j!==parent);
+  if(nb[c].length===1&&parent<0){pos[kids[0]]=[len(c,kids[0]),0,0];pos[c]=[0,0,0];break}
+  if(!kids.length)continue;
+  centres++;
+  const nl=at[c].lp+(at[c].r?1:0),real=c===root&&ANGLE[t.f]?ANGLE[t.f][0]:0;
+  let d=domains(nb[c].length,nl,real);
+  /* bigger branches first, so that they get the first bond directions */
+  kids.sort((a,b)=>nb[b].length-nb[a].length);
+  if(parent>=0){
+   const want=unit(add(pos[parent],mul(pos[c],-1))),have=unit(d[0]);
+   let axis=cross(have,want);const s=Math.hypot(...axis),k=dot(have,want);
+   axis=s<1e-6?unit(cross(have,Math.abs(have[0])<.9?[1,0,0]:[0,1,0])):unit(axis);
+   const aligned=d.map(v=>rot(v,axis,Math.atan2(s,k)));
+   /* free rotation about the parent bond: take the twist that keeps atoms furthest apart */
+   let best=-1;
+   for(let w=0;w<24;w++){
+    const trial=aligned.map(v=>rot(v,want,w*Math.PI/12));
+    const gap=Math.min(...kids.map((j,m)=>{const p=add(pos[c],mul(trial[m+1],len(c,j)));return Math.min(...pos.filter((q,i)=>q&&i!==c).map(q=>Math.hypot(...add(p,mul(q,-1)))))}));
+    if(gap>best+1e-6){best=gap;d=trial}
+   }
+  }
+  const off=parent>=0?1:0;
+  kids.forEach((j,m)=>{pos[j]=add(pos[c],mul(d[m+off],len(c,j)));queue.push([j,c])});
+  for(let m=0;m<nl;m++)lone.push({at:c,v:d[nb[c].length+m],single:m===at[c].lp});
+ }
+ const mid=mul(pos.reduce(add,[0,0,0]),1/pos.length);
+ /* counter-ions: not bonded; each one goes where it is furthest from the other atoms */
+ const ions=[],dirs=[];for(const x of[-1,0,1])for(const y of[-1,0,1])for(const z of[-1,0,1])if(x||y||z)dirs.push(unit([x,y,z]));
+ /* around a flat anion the ions stay in its plane, so that they are not hidden behind it */
+ const flat=pos.every(p=>Math.abs(p[2])<.01),ways=flat?dirs.filter(d=>!d[2]):dirs;
+ mol.atoms.filter(a=>METAL.includes(a.el)).forEach(a=>{
+  const free=p=>Math.min(...pos.concat(ions.map(i=>i.p)).map(q=>Math.hypot(...add(p,mul(q,-1)))))+(ions.length?.5*Math.hypot(...add(p,mul(ions[0].p,-1))):0)-.01*Math.abs(p[2])-.005*Math.abs(p[1]);
+  const p=ways.map(d=>add(mid,mul(d,2.3))).reduce((b,c)=>free(c)>free(b)+1e-9?c:b);
+  ions.push({label:a.el+"⁺",p});
+ });
+ return{atoms:at.map((a,i)=>[a.el,...add(pos[i],mul(mid,-1))]).concat(ions.map(i=>[i.label,...add(i.p,mul(mid,-1))])),bonds,lone,resonance,centres,metals:mol.atoms.length-at.length};
+}
+function describe(t,m){
+ const out=[];
+ if(m.atoms.length===2)out.push("Due soli atomi: la specie è per forza lineare.");
+ else if(ANGLE[t.f])out.push(`Angolo ${ANGLE[t.f][1]} ≈ ${String(ANGLE[t.f][0]).replace(".",",")}° (valore sperimentale).`);
+ else out.push("Modello VSEPR idealizzato: gli angoli reali possono differire.");
+ if(m.centres>1)out.push("Attorno ai legami semplici gli atomi possono ruotare: la disposizione degli H è una delle possibili.");
+ if(m.resonance)out.push("Linea continua più tratteggiata: legami equivalenti per risonanza (ordine intermedio).");
+ if(m.lone.some(l=>!l.single))out.push("Le nuvole tratteggiate sono coppie solitarie (mostrate solo sugli atomi legati ad almeno due atomi).");
+ if(m.lone.some(l=>l.single))out.push("La nuvola con un solo punto è l’elettrone spaiato.");
+ if(m.metals)out.push("Gli ioni Na⁺ non hanno legami covalenti con l’anione: li attrae la carica. La loro posizione è solo indicativa, perché il solido reale è un reticolo cristallino esteso.");
+ return out.join(" ");
+}
+let view=null;
+function hide3d(){view=null;$("v3").hidden=true;$("v3").textContent="";document.body.classList.remove("wide")}
+function show3d(t){
+ const box=$("v3");box.textContent="";box.hidden=false;document.body.classList.add("wide");
+ const p1=document.createElement("p");
+ const crystal=IONIC[t.f];
+ const m=crystal?lattice(crystal):build(mol,t),NS="http://www.w3.org/2000/svg",svg=document.createElementNS(NS,"svg");
+ svg.setAttribute("viewBox","0 0 360 320");svg.setAttribute("role","img");svg.setAttribute("aria-label","Modello tridimensionale di "+t.f);
+ p1.textContent=crystal?`${t.f} è un composto ionico: non è fatto di molecole, ma di ioni in un reticolo cristallino. Trascina con il dito per ruotarlo.`:"Forma in 3D. Trascina con il dito per ruotarla.";
+ const p2=document.createElement("p");p2.textContent=crystal?crystal.text+" È mostrata solo una piccola porzione del cristallo. Le linee indicano i vicini di uno ione: non sono legami covalenti.":describe(t,m);
+ box.append(p1,svg,p2);
+ /* fit the whole model, whatever the rotation */
+ const R=Math.max(...m.atoms.map(a=>Math.hypot(a[1],a[2],a[3])),...m.lone.map(l=>Math.hypot(...add(m.atoms[l.at].slice(1),mul(l.v,.75)))));
+ /* five domains: turn further, so that no atom hides the central one */
+ const five=m.atoms.some((_,c)=>m.bonds.filter(b=>b[0]===c||b[1]===c).length+m.lone.filter(l=>l.at===c).length===5);
+ view={m,svg,K:crystal?(crystal.rutile?104:88):Math.min(118,128/R),yaw:crystal&&crystal.rutile?.18:five?(m.lone.length?-.3:1):.5,pitch:-.25,last:null};
+ svg.onpointerdown=e=>{view.last=[e.clientX,e.clientY];svg.setPointerCapture(e.pointerId)};
+ svg.onpointermove=e=>{if(!view||!view.last)return;view.yaw+=(e.clientX-view.last[0])*.012;view.pitch=Math.max(-1.5,Math.min(1.5,view.pitch+(e.clientY-view.last[1])*.012));view.last=[e.clientX,e.clientY];draw3d()};
+ svg.onpointerup=svg.onpointercancel=()=>{if(view)view.last=null};
+ draw3d();
+ box.scrollIntoView({block:"nearest"});
+}
+function draw3d(){
+ const{m,svg,K,yaw,pitch}=view,z=Math.max(.6,Math.min(1,K/100));
+ const P=([x,y,w])=>{const X=x*C(yaw)+w*S(yaw),Z=-x*S(yaw)+w*C(yaw),Y=y*C(pitch)-Z*S(pitch),D=y*S(pitch)+Z*C(pitch);return{x:180+K*X,y:160-K*Y,d:D}};
+ const at=m.atoms.map(a=>P(a.slice(1,4))),items=[];
+ /* radius on screen: ions keep their relative ionic sizes */
+ const rad=i=>m.ionic?m.atoms[i][4]*K*.0014:LOOK[m.atoms[i][0]][2]*z;
+ (m.edges||[]).forEach(([u,v])=>{const a=P(u),b=P(v);items.push({d:-99,h:`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="var(--fg)" opacity=".3"/>`})});
+ const line=(a,b,off,dash)=>{const dx=b.x-a.x,dy=b.y-a.y,n=Math.hypot(dx,dy)||1,ox=-dy/n*off,oy=dx/n*off;return`<line x1="${a.x+ox}" y1="${a.y+oy}" x2="${b.x+ox}" y2="${b.y+oy}" stroke="var(--fg)" stroke-width="${m.ionic?3:6*z}" stroke-linecap="round" opacity=".75"${dash?' stroke-dasharray="7 9"':""}/>`};
+ m.bonds.forEach(([i,j,o])=>{const u=m.atoms[i].slice(1,4),v=m.atoms[j].slice(1,4),len=Math.hypot(...v.map((c,k)=>c-u[k]));
+  const q=f=>P(u.map((c,k)=>c+(v[k]-c)*f)),p0=q(rad(i)/K/len),p1=q(1-rad(j)/K/len);
+  const offs=o===1?[0]:o===3?[-9,0,9]:[-6,6];
+  items.push({d:(p0.d+p1.d)/2,h:offs.map((f,k)=>line(p0,p1,f*z,k===1&&o%1!==0)).join("")})});
+ m.lone.forEach(l=>{const base=m.atoms[l.at].slice(1),o=P(base),c=P(add(base,mul(l.v,.55))),dx=c.x-o.x,dy=c.y-o.y,L=Math.hypot(dx,dy),ang=Math.atan2(dy,dx)/RAD,rx=Math.max(24*z,L*.7);
+  const dots=l.single?`<circle cx="4" cy="0" r="4" fill="var(--acc)"/>`:`<circle cx="4" cy="${-7*z}" r="${4*z}" fill="var(--acc)"/><circle cx="4" cy="${7*z}" r="${4*z}" fill="var(--acc)"/>`;
+  items.push({d:c.d,h:`<g transform="translate(${c.x} ${c.y}) rotate(${ang})"><ellipse rx="${rx}" ry="${24*z}" fill="var(--acc)" fill-opacity=".25" stroke="var(--acc)" stroke-dasharray="4 3"/>${dots}</g>`})});
+ m.atoms.forEach((a,i)=>{const[fill,ink]=LOOK[m.ionic?a[0].replace(/[⁺⁻²]/g,""):a[0]]||LOOK.O,p=at[i],rr=rad(i)*(1+p.d*.06);
+  items.push({d:p.d,h:`<circle cx="${p.x}" cy="${p.y}" r="${rr}" fill="${fill}" stroke="#222" stroke-width="1.5"/><text x="${p.x}" y="${p.y}" dy=".35em" text-anchor="middle" font-size="${rr*(a[0].length>2?.75:.95)}" font-weight="600" fill="${ink}" style="pointer-events:none">${a[0]}</text>`})});
+ svg.innerHTML=items.sort((a,b)=>a.d-b.d).map(i=>i.h).join("");
+}
 function geometry(t){
  const g=$("geo");g.hidden=false;g.className="";g.textContent=(t.center?`In ${t.f}, che geometria c’è attorno a ${t.center}`:`Che geometria ha ${t.charge?"lo ione":"la molecola di"} ${t.f}`)+" (modello VSEPR)?";
  const row=document.createElement("div");row.className="row";const out=document.createElement("div");
  ["lineare","angolare","trigonale planare","piramidale trigonale","tetraedrica","bipiramidale trigonale","ottaedrica","a sella (altalena)","quadrato planare"].forEach(o=>row.appendChild(btn(o,false,()=>{
   const ok=o===t.geo;g.className=ok?"ok":"no";out.textContent=ok?"Esatto. "+t.why:"No. Conta le zone elettroniche attorno all’atomo centrale, coppie solitarie comprese.";
+  if(ok)show3d(t);
  })));
  g.append(row,out);
 }
@@ -267,7 +441,7 @@ $("ex").onchange=e=>load(+e.target.value);
 $("next").onclick=()=>load((cur+1)%EXERCISES.length);
 $("undo").onclick=()=>{if(history.length){mol=JSON.parse(history.pop());sel=null;reset();draw()}};
 $("clear").onclick=()=>{save();mol={atoms:[],bonds:[]};sel=null;reset();draw()};
-$("check").onclick=()=>{const t=EXERCISES[cur],r=evaluate(mol,t);$("msg").textContent=r.msg;$("msg").className=r.ok?"ok":"no";$("geo").hidden=true;if(r.ok&&t.geo)geometry(t)};
+$("check").onclick=()=>{const t=EXERCISES[cur],r=evaluate(mol,t);$("msg").textContent=r.msg;$("msg").className=r.ok?"ok":"no";$("geo").hidden=true;hide3d();if(r.ok){if(IONIC[t.f]||!t.geo)show3d(t);else geometry(t)}};
 load(0);
 }
 </script>
