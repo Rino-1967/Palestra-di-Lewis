@@ -404,6 +404,8 @@ function show3d(t){
  svg.setAttribute("viewBox","0 0 360 320");svg.setAttribute("role","img");svg.setAttribute("aria-label","Modello tridimensionale di "+t.f);
  p1.textContent=crystal?`${t.f} è un composto ionico: non è fatto di molecole, ma di ioni in un reticolo cristallino. Trascina con il dito per ruotarlo.`:"Forma in 3D. Trascina con il dito per ruotarla.";
  const p2=document.createElement("p");p2.textContent=crystal?crystal.text+" È mostrata solo una piccola porzione del cristallo. Le linee indicano i vicini di uno ione: non sono legami covalenti.":describe(t,m);
+ if(!crystal&&t.charge){m.charge=t.charge;p2.textContent+=` La carica ${Math.abs(t.charge)>1?Math.abs(t.charge):""}${t.charge>0?"+":"−"}, fuori dalle parentesi quadre, è quella dell’intero ione.`}
+ if(!crystal)m.anion={"Na₂SO₄":"SO₄²⁻","Na₂CO₃":"CO₃²⁻"}[t.f];
  box.append(p1,svg,p2);
  /* fit the whole model, whatever the rotation */
  const R=Math.max(...m.atoms.map(a=>Math.hypot(a[1],a[2],a[3])),...m.lone.map(l=>Math.hypot(...add(m.atoms[l.at].slice(1),mul(l.v,.75)))));
@@ -433,7 +435,10 @@ function draw3d(){
   items.push({d:c.d,h:`<g transform="translate(${c.x} ${c.y}) rotate(${ang})"><ellipse rx="${rx}" ry="${24*z}" fill="var(--acc)" fill-opacity=".25" stroke="var(--acc)" stroke-dasharray="4 3"/>${dots}</g>`})});
  m.atoms.forEach((a,i)=>{const[fill,ink]=LOOK[m.ionic?a[0].replace(/[⁺⁻²]/g,""):a[0]]||LOOK.O,p=at[i],rr=rad(i)*(1+p.d*.06);
   items.push({d:p.d,h:`<circle cx="${p.x}" cy="${p.y}" r="${rr}" fill="${fill}" stroke="#222" stroke-width="1.5"/><text x="${p.x}" y="${p.y}" dy=".35em" text-anchor="middle" font-size="${rr*(a[0].length>2?.75:.95)}" font-weight="600" fill="${ink}" style="pointer-events:none">${a[0]}</text>`})});
- svg.innerHTML=items.sort((a,b)=>a.d-b.d).map(i=>i.h).join("");
+ /* overall charge: square brackets around an ion, or the formula of the anion beside its counter-ions */
+ const label=(x,y,size,txt)=>`<text x="${x}" y="${y}" font-size="${size}" font-weight="700" fill="var(--fg)" style="pointer-events:none">${txt}</text>`;
+ const frame=m.charge?`<path d="M22 14H8V306H22M310 14H324V306H310" fill="none" stroke="var(--fg)" stroke-width="3"/>`+label(329,34,28,(Math.abs(m.charge)>1?Math.abs(m.charge):"")+(m.charge>0?"+":"−")):m.anion?label(12,28,22,m.anion):"";
+ svg.innerHTML=items.sort((a,b)=>a.d-b.d).map(i=>i.h).join("")+frame;
 }
 function geometry(t){
  const g=$("geo");g.hidden=false;g.className="";g.textContent=(t.center?`In ${t.f}, che geometria c’è attorno a ${t.center}`:`Che geometria ha ${t.charge?"lo ione":"la molecola di"} ${t.f}`)+" (modello VSEPR)?";
