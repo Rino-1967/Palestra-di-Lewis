@@ -142,7 +142,15 @@ function evaluate(m,t){
  if(need!==got)return{ok:false,msg:`Il conto degli elettroni di valenza non torna: nella tua struttura ce ne sono ${got}. Guarda in quale gruppo sta ogni elemento.`+(t.charge?" Hai tenuto conto della carica dello ione?":"")};
  for(let i=0;i<m.atoms.length;i++){
   const el=m.atoms[i].el,n=2*(m.atoms[i].lp+bondSum(m,i))+(m.atoms[i].r||0),allowed=(t.shell&&t.shell[el])||SHELL[el];
-  if(!allowed.includes(n))return{ok:false,msg:`Il totale è giusto, ma un atomo di ${el} ha ${n} elettroni attorno invece di ${allowed.join(" o ")}.`};
+  if(!allowed.includes(n)){
+   let hint="";
+   if(n<Math.min(...allowed)){
+    const d=m.bonds.filter(x=>(x.a===i||x.b===i)&&x.o<3).map(x=>m.atoms[x.a===i?x.b:x.a]).find(x=>x.lp>0&&["C","N","O","S"].includes(x.el));
+    if(d)hint=` Suggerimento: sposta una coppia solitaria di un ${d.el} vicino nel legame con ${el} (togli la coppia, aumenta l’ordine del legame e ricalcola le cariche formali).`;
+    if(hint&&["CO₃²⁻","Na₂CO₃","HCO₃⁻","NO₃⁻","HNO₃","NO₂⁻","O₃","NO₂"].includes(t.f))hint+=" Il doppio legame può stare in più posizioni equivalenti: sono le forme di risonanza. La delocalizzazione si rappresenta con l’insieme di queste forme, non con una sola formula senza doppio legame.";
+   }
+   return{ok:false,msg:`Il totale è giusto, ma un atomo di ${el} ha ${n} elettroni attorno invece di ${allowed.join(" o ")}.`+hint};
+  }
  }
  if(m.atoms.some((a,i)=>a.q!==formal(m,i)))return{ok:false,msg:"Ricalcola le cariche formali: elettroni di valenza − elettroni non condivisi − numero di legami."};
  const set=m.atoms.map((a,i)=>a.el+":"+formal(m,i)).sort().join();
