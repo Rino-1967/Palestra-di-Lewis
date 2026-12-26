@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Palestra di Lewis</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#1f6f54">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Lewis">
+<style>
+:root{--bg:#f7f7f4;--fg:#1d2320;--card:#fff;--line:#c9cec9;--acc:#1f6f54;--bad:#a8321f}
+@media (prefers-color-scheme:dark){:root{--bg:#151917;--fg:#e8ece9;--card:#1f2522;--line:#414a45;--acc:#5cc3a0;--bad:#ff8b74}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+body{margin:0 auto;max-width:560px;padding:12px;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif}
+h1{font-size:1.15rem;margin:0 0 8px}
+button,select{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:8px;min-height:42px;padding:6px 10px}
+button.on{background:var(--acc);border-color:var(--acc);color:var(--bg)}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+select{width:100%}
+svg{width:100%;background:var(--card);border:1px solid var(--line);border-radius:10px;touch-action:none;user-select:none;-webkit-user-select:none}
+#msg,#geo{margin:8px 0;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--card)}
+.ok{border-color:var(--acc)!important}.no{border-color:var(--bad)!important}
+#ptwrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px;margin:6px 0}
+#pt{display:grid;grid-template-columns:18px repeat(18,36px);gap:2px;width:max-content}
+#pt button{min-height:42px;padding:2px 0;border-radius:4px;line-height:1.1}
+#pt small{display:block;font-size:.6rem;opacity:.7}
+#pt span{font-size:.7rem;opacity:.7;text-align:center;align-self:center}
+#hint{font-size:.9rem;opacity:.8;margin:4px 0}
+</style>
+</head>
+<body>
+<h1>Palestra di Lewis</h1>
+<select id="ex" aria-label="Scegli la molecola"></select>
+<div class="row"><button id="openpt" aria-expanded="false"></button></div>
+<div id="ptwrap" hidden><div id="pt"></div></div>
+<div class="row" id="tools"></div>
+<div id="hint"></div>
+<svg id="cv" viewBox="0 0 360 320" aria-label="Area di disegno"></svg>
+<div class="row">
+<button id="check" class="on">Controlla</button><button id="undo">Annulla</button><button id="clear">Svuota</button><button id="next">Prossima</button>
+</div>
+<div id="msg" role="status">Disegna la struttura di Lewis, comprese tutte le coppie solitarie.</div>
+<div id="geo" hidden></div>
+<footer style="font-size:.75rem;opacity:.7;margin-top:16px">© 2026 Pellegrino Conte, Università di Palermo · Solo uso non commerciale · <a style="color:inherit" href="https://polyformproject.org/licenses/noncommercial/1.0.0">PolyForm Noncommercial 1.0.0</a></footer>
+<script>
+/* Required Notice: Copyright 2026 Pellegrino Conte, University of Palermo | PolyForm Noncommercial 1.0.0: https://polyformproject.org/licenses/noncommercial/1.0.0 */
+/* ---- chemistry core (no DOM) ---- */
+const VAL={H:1,C:4,N:5,O:6,Cl:7,Na:1,Ca:2,P:5,S:6,Be:2,B:3,F:7,K:1,Mg:2,Xe:8};
+const SHELL={H:[2],C:[8],N:[8],O:[8],Cl:[8],Na:[0],Ca:[0],P:[8,10],S:[8,12],Be:[4,6,8],B:[6,8],F:[8],K:[0],Mg:[0],Xe:[10,12]};
+/* atoms: element list of the target; bonds: connectivity only (bond order is checked through electrons and charges).
+   forms: optional accepted formal-charge sets, e.g. ["S:0,O:0,..."]; default = all zero. */
+const EXERCISES=[
+ {f:"H₂",name:"idrogeno",atoms:["H","H"],bonds:[[0,1]]},
+ {f:"O₂",name:"ossigeno",atoms:["O","O"],bonds:[[0,1]],note:"La struttura di Lewis non spiega il paramagnetismo di O₂: serve la teoria MO."},
+ {f:"N₂",name:"azoto",atoms:["N","N"],bonds:[[0,1]]},
+ {f:"HCl",name:"cloruro di idrogeno",atoms:["H","Cl"],bonds:[[0,1]]},
+ {f:"H₂O",name:"acqua",atoms:["O","H","H"],bonds:[[0,1],[0,2]],geo:"angolare",why:"4 zone elettroniche, di cui 2 coppie solitarie."},
+ {f:"NH₃",name:"ammoniaca",atoms:["N","H","H","H"],bonds:[[0,1],[0,2],[0,3]],geo:"piramidale trigonale",why:"4 zone elettroniche, di cui 1 coppia solitaria."},
+ {f:"CH₄",name:"metano",atoms:["C","H","H","H","H"],bonds:[[0,1],[0,2],[0,3],[0,4]],geo:"tetraedrica",why:"4 zone elettroniche, tutte di legame."},
+ {f:"CO₂",name:"diossido di carbonio",atoms:["C","O","O"],bonds:[[0,1],[0,2]],geo:"lineare",why:"2 zone elettroniche: ogni doppio legame conta come una zona."},
+ /* level 2: ions and formal charges; any resonance form passes because only connectivity and charge set are compared */
+ {level:2,f:"OH⁻",name:"ione idrossido",charge:-1,atoms:["O","H"],bonds:[[0,1]],forms:["O:-1,H:0"]},
+ {level:2,f:"NH₄⁺",name:"ione ammonio",charge:1,atoms:["N","H","H","H","H"],bonds:[[0,1],[0,2],[0,3],[0,4]],forms:["N:1,H:0,H:0,H:0,H:0"],geo:"tetraedrica",why:"4 zone elettroniche, tutte di legame."},
+ {level:2,f:"CO",name:"monossido di carbonio",atoms:["C","O"],bonds:[[0,1]],forms:["C:-1,O:1"],note:"Qui le cariche formali non sono nulle: è il prezzo per dare l’ottetto a entrambi gli atomi."},
+ {level:2,f:"NO₃⁻",name:"ione nitrato",charge:-1,atoms:["N","O","O","O"],bonds:[[0,1],[0,2],[0,3]],forms:["N:1,O:0,O:-1,O:-1"],geo:"trigonale planare",why:"3 zone elettroniche attorno a N.",note:"Il doppio legame può stare su uno qualunque dei tre O: sono 3 forme di risonanza equivalenti. Lo ione reale è il loro ibrido, con tre legami N–O uguali."},
+ {level:2,f:"CO₃²⁻",name:"ione carbonato",charge:-2,atoms:["C","O","O","O"],bonds:[[0,1],[0,2],[0,3]],forms:["C:0,O:0,O:-1,O:-1"],geo:"trigonale planare",why:"3 zone elettroniche attorno a C.",note:"Il doppio legame può stare su uno qualunque dei tre O: sono 3 forme di risonanza equivalenti. Lo ione reale è il loro ibrido, con tre legami C–O uguali."},
+ /* level 3: oxoacids (expanded octet first, charge-separated second) and ionic salts (no metal-anion bonds) */
+ {level:3,f:"HNO₃",name:"acido nitrico",atoms:["N","O","O","O","H"],bonds:[[0,1],[0,2],[0,3],[1,4]],forms:["N:1,O:0,O:0,O:-1,H:0"],geo:"trigonale planare",center:"N",why:"3 zone elettroniche attorno a N.",note:"N non può superare l’ottetto. Il doppio legame è delocalizzato sui due O non legati a H."},
+ {level:3,f:"H₂SO₄",name:"acido solforico",atoms:["S","O","O","O","O","H","H"],bonds:[[0,1],[0,2],[0,3],[0,4],[1,5],[2,6]],forms:["S:0,O:0,O:0,O:0,O:0,H:0,H:0","S:2,O:0,O:0,O:-1,O:-1,H:0,H:0"],geo:"tetraedrica",center:"S",why:"4 zone elettroniche attorno a S.",formNotes:["Hai usato l’ottetto espanso: cariche formali tutte nulle. Entrambe le rappresentazioni sono accettate: l’ottetto espanso riduce le cariche formali; la forma a cariche separate è sostenuta dai calcoli quantomeccanici, che attribuiscono agli orbitali d un ruolo minimo.","Hai rispettato l’ottetto, con cariche formali sull’atomo centrale e sugli O. Entrambe le rappresentazioni sono accettate: l’ottetto espanso riduce le cariche formali; la forma a cariche separate è sostenuta dai calcoli quantomeccanici, che attribuiscono agli orbitali d un ruolo minimo."]},
+ {level:3,f:"H₃PO₄",name:"acido fosforico",atoms:["P","O","O","O","O","H","H","H"],bonds:[[0,1],[0,2],[0,3],[0,4],[1,5],[2,6],[3,7]],forms:["P:0,O:0,O:0,O:0,O:0,H:0,H:0,H:0","P:1,O:0,O:0,O:0,O:-1,H:0,H:0,H:0"],geo:"tetraedrica",center:"P",why:"4 zone elettroniche attorno a P.",formNotes:["Hai usato l’ottetto espanso: cariche formali tutte nulle. Entrambe le rappresentazioni sono accettate: l’ottetto espanso riduce le cariche formali; la forma a cariche separate è sostenuta dai calcoli quantomeccanici, che attribuiscono agli orbitali d un ruolo minimo.","Hai rispettato l’ottetto, con cariche formali sull’atomo centrale e sugli O. Entrambe le rappresentazioni sono accettate: l’ottetto espanso riduce le cariche formali; la forma a cariche separate è sostenuta dai calcoli quantomeccanici, che attribuiscono agli orbitali d un ruolo minimo."]},
+ {level:3,f:"NaCl",name:"cloruro di sodio",atoms:["Na","Cl"],bonds:[],forms:["Na:1,Cl:-1"],note:"Nel solido non esistono molecole NaCl: gli ioni formano un reticolo."},
+ {level:3,f:"CaCl₂",name:"cloruro di calcio",atoms:["Ca","Cl","Cl"],bonds:[],forms:["Ca:2,Cl:-1,Cl:-1"],note:"Il calcio cede due elettroni, uno a ciascun atomo di cloro."},
+ {level:3,f:"Na₂SO₄",name:"solfato di sodio",atoms:["S","O","O","O","O","Na","Na"],bonds:[[0,1],[0,2],[0,3],[0,4]],forms:["S:0,O:0,O:0,O:-1,O:-1,Na:1,Na:1","S:2,O:-1,O:-1,O:-1,O:-1,Na:1,Na:1"],geo:"tetraedrica",center:"S",why:"4 zone elettroniche attorno a S.",formNotes:["Hai usato l’ottetto espanso: cariche formali tutte nulle. Entrambe le rappresentazioni sono accettate: l’ottetto espanso riduce le cariche formali; la forma a cariche separate è sostenuta dai calcoli quantomeccanici, che attribuiscono agli orbitali d un ruolo minimo.","Hai rispettato l’ottetto, con cariche formali sull’atomo centrale e sugli O. Entrambe le rappresentazioni sono accettate: l’ottetto espanso riduce le cariche formali; la forma a cariche separate è sostenuta dai calcoli quantomeccanici, che attribuiscono agli orbitali d un ruolo minimo."]},
+ /* level 4: octet exceptions (incomplete, odd-electron, expanded) */
+ {level:4,f:"BeCl₂",name:"cloruro di berillio",atoms:["Be","Cl","Cl"],bonds:[[0,1],[0,2]],geo:"lineare",center:"Be",why:"2 zone elettroniche.",note:"Ottetto incompleto: Be ha solo 4 elettroni. La molecola isolata esiste in fase gassosa; il solido è polimerico."},
+ {level:4,f:"BF₃",name:"trifluoruro di boro",atoms:["B","F","F","F"],bonds:[[0,1],[0,2],[0,3]],geo:"trigonale planare",center:"B",why:"3 zone elettroniche, nessuna coppia solitaria su B.",note:"Ottetto incompleto: B ha 6 elettroni, per questo BF₃ è un acido di Lewis."},
+ {level:4,f:"NO",name:"monossido di azoto",atoms:["N","O"],bonds:[[0,1]],shell:{N:[7]},note:"Numero dispari di elettroni: l’azoto resta con un elettrone spaiato. NO è un radicale."},
+ {level:4,f:"PCl₅",name:"pentacloruro di fosforo",atoms:["P","Cl","Cl","Cl","Cl","Cl"],bonds:[[0,1],[0,2],[0,3],[0,4],[0,5]],geo:"bipiramidale trigonale",center:"P",why:"5 zone elettroniche.",note:"Ottetto espanso: P ha 10 elettroni."},
+ {level:4,f:"SF₆",name:"esafluoruro di zolfo",atoms:["S","F","F","F","F","F","F"],bonds:[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6]],geo:"ottaedrica",center:"S",why:"6 zone elettroniche.",note:"Ottetto espanso: S ha 12 elettroni."},
+ /* additional exercises */
+ {"f": "F₂", "name": "fluoro", "atoms": ["F", "F"], "bonds": [[0, 1]]},
+ {"f": "Cl₂", "name": "cloro", "atoms": ["Cl", "Cl"], "bonds": [[0, 1]]},
+ {"f": "HF", "name": "fluoruro di idrogeno", "atoms": ["F", "H"], "bonds": [[0, 1]]},
+ {"f": "H₂S", "name": "solfuro di idrogeno", "atoms": ["S", "H", "H"], "bonds": [[0, 1], [0, 2]], "geo": "angolare", "why": "4 zone elettroniche, di cui 2 coppie solitarie."},
+ {"f": "PH₃", "name": "fosfina", "atoms": ["P", "H", "H", "H"], "bonds": [[0, 1], [0, 2], [0, 3]], "geo": "piramidale trigonale", "why": "4 zone elettroniche, di cui 1 coppia solitaria."},
+ {"f": "CCl₄", "name": "tetracloruro di carbonio", "atoms": ["C", "Cl", "Cl", "Cl", "Cl"], "bonds": [[0, 1], [0, 2], [0, 3], [0, 4]], "geo": "tetraedrica", "why": "4 zone elettroniche, tutte di legame."},
+ {"f": "HCN", "name": "cianuro di idrogeno", "atoms": ["C", "H", "N"], "bonds": [[0, 1], [0, 2]], "geo": "lineare", "why": "2 zone elettroniche attorno a C."},
+ {"level": 2, "f": "H₃O⁺", "name": "ione ossonio", "atoms": ["O", "H", "H", "H"], "bonds": [[0, 1], [0, 2], [0, 3]], "charge": 1, "forms": ["O:1,H:0,H:0,H:0"], "geo": "piramidale trigonale", "why": "4 zone elettroniche, di cui 1 coppia solitaria."},
+ {"level": 2, "f": "NH₂⁻", "name": "ione ammide (NH₂⁻)", "atoms": ["N", "H", "H"], "bonds": [[0, 1], [0, 2]], "charge": -1, "forms": ["N:-1,H:0,H:0"], "geo": "angolare", "why": "4 zone elettroniche, di cui 2 coppie solitarie."},
+ {"level": 2, "f": "CN⁻", "name": "ione cianuro", "atoms": ["C", "N"], "bonds": [[0, 1]], "charge": -1, "forms": ["C:-1,N:0"]},
+ {"level": 2, "f": "ClO⁻", "name": "ione ipoclorito", "atoms": ["O", "Cl"], "bonds": [[0, 1]], "charge": -1, "forms": ["O:-1,Cl:0"]},
+ {"level": 2, "f": "NO₂⁻", "name": "ione nitrito", "atoms": ["N", "O", "O"], "bonds": [[0, 1], [0, 2]], "charge": -1, "forms": ["N:0,O:0,O:-1"], "geo": "angolare", "why": "3 zone elettroniche, di cui 1 coppia solitaria.", "note": "Ci sono 2 forme di risonanza equivalenti."},
+ {"level": 2, "f": "O₃", "name": "ozono", "atoms": ["O", "O", "O"], "bonds": [[0, 1], [0, 2]], "forms": ["O:1,O:0,O:-1"], "geo": "angolare", "why": "3 zone elettroniche, di cui 1 coppia solitaria.", "note": "Ci sono 2 forme di risonanza equivalenti."},
+ {"level": 2, "f": "HCO₃⁻", "name": "ione idrogenocarbonato", "atoms": ["C", "O", "O", "O", "H"], "bonds": [[0, 1], [0, 2], [0, 3], [1, 4]], "charge": -1, "forms": ["C:0,O:0,O:0,O:-1,H:0"], "geo": "trigonale planare", "why": "3 zone elettroniche attorno a C.", "center": "C"},
+ {"level": 3, "f": "H₂CO₃", "name": "acido carbonico", "atoms": ["C", "O", "O", "O", "H", "H"], "bonds": [[0, 1], [0, 2], [0, 3], [1, 4], [2, 5]], "geo": "trigonale planare", "why": "3 zone elettroniche attorno a C.", "center": "C"},
+ {"level": 3, "f": "HNO₂", "name": "acido nitroso", "atoms": ["N", "O", "O", "H"], "bonds": [[0, 1], [0, 2], [1, 3]], "geo": "angolare", "why": "3 zone elettroniche, di cui 1 coppia solitaria.", "center": "N"},
+ {"level": 3, "f": "HClO", "name": "acido ipocloroso", "atoms": ["O", "Cl", "H"], "bonds": [[0, 1], [0, 2]], "geo": "angolare", "why": "4 zone elettroniche, di cui 2 coppie solitarie.", "center": "O"},
+ {"level": 3, "f": "H₂SO₃", "name": "acido solforoso", "atoms": ["S", "O", "O", "O", "H", "H"], "bonds": [[0, 1], [0, 2], [0, 3], [1, 4], [2, 5]], "forms": ["S:0,O:0,O:0,O:0,H:0,H:0", "S:1,O:0,O:0,O:-1,H:0,H:0"], "geo": "piramidale trigonale", "why": "4 zone elettroniche, di cui 1 coppia solitaria.", "center": "S", "note": "Valgono sia l’ottetto espanso su S (10 elettroni) sia la forma con cariche formali.", "shell": {"S": [8, 10]}},
+ {"level": 3, "f": "KOH", "name": "idrossido di potassio", "atoms": ["O", "H", "K"], "bonds": [[0, 1]], "forms": ["O:-1,H:0,K:1"], "note": "Lo ione OH⁻ ha un legame covalente; con K⁺ il legame è ionico."},
+ {"level": 3, "f": "MgO", "name": "ossido di magnesio", "atoms": ["Mg", "O"], "bonds": [], "forms": ["Mg:2,O:-2"]},
+ {"level": 3, "f": "Na₂CO₃", "name": "carbonato di sodio", "atoms": ["C", "O", "O", "O", "Na", "Na"], "bonds": [[0, 1], [0, 2], [0, 3]], "forms": ["C:0,O:0,O:-1,O:-1,Na:1,Na:1"], "geo": "trigonale planare", "why": "3 zone elettroniche attorno a C.", "center": "C"},
+ {"level": 4, "f": "BH₃", "name": "borano", "atoms": ["B", "H", "H", "H"], "bonds": [[0, 1], [0, 2], [0, 3]], "geo": "trigonale planare", "why": "3 zone elettroniche.", "center": "B", "note": "Ottetto incompleto. BH₃ isolato è instabile e dimerizza a B₂H₆."},
+ {"level": 4, "f": "NO₂", "name": "diossido di azoto", "atoms": ["N", "O", "O"], "bonds": [[0, 1], [0, 2]], "forms": ["N:1,O:0,O:-1"], "geo": "angolare", "why": "3 zone elettroniche, una delle quali è un elettrone spaiato.", "note": "NO₂ è un radicale.", "shell": {"N": [7]}},
+ {"level": 4, "f": "SF₄", "name": "tetrafluoruro di zolfo", "atoms": ["S", "F", "F", "F", "F"], "bonds": [[0, 1], [0, 2], [0, 3], [0, 4]], "geo": "a sella (altalena)", "why": "5 zone elettroniche, di cui 1 coppia solitaria.", "center": "S", "shell": {"S": [10]}},
+ {"level": 4, "f": "XeF₂", "name": "difluoruro di xeno", "atoms": ["Xe", "F", "F"], "bonds": [[0, 1], [0, 2]], "geo": "lineare", "why": "5 zone elettroniche, di cui 3 coppie solitarie in posizione equatoriale.", "center": "Xe", "shell": {"Xe": [10]}},
+ {"level": 4, "f": "XeF₄", "name": "tetrafluoruro di xeno", "atoms": ["Xe", "F", "F", "F", "F"], "bonds": [[0, 1], [0, 2], [0, 3], [0, 4]], "geo": "quadrato planare", "why": "6 zone elettroniche, di cui 2 coppie solitarie opposte.", "center": "Xe", "shell": {"Xe": [12]}}
+];
+EXERCISES.sort((a,b)=>(a.level||1)-(b.level||1));
+const bondSum=(m,i)=>m.bonds.reduce((s,b)=>s+(b.a===i||b.b===i?b.o:0),0);
+const formal=(m,i)=>VAL[m.atoms[i].el]-2*m.atoms[i].lp-(m.atoms[i].r||0)-bondSum(m,i);
+function sameSkeleton(m,t){
+ if(m.atoms.length!==t.atoms.length||m.bonds.length!==t.bonds.length)return false;
+ const has=new Set(m.bonds.map(b=>[b.a,b.b].sort((x,y)=>x-y).join("-"))),map=[],used=new Set();
+ const go=i=>{
+  if(i===t.atoms.length)return true;
+  for(let j=0;j<m.atoms.length;j++){
+   if(used.has(j)||m.atoms[j].el!==t.atoms[i])continue;
+   map[i]=j;
+   if(t.bonds.every(([a,b])=>a>i||b>i||has.has([map[a],map[b]].sort((x,y)=>x-y).join("-")))){
+    used.add(j);if(go(i+1))return true;used.delete(j);
+   }
+  }
+  return false;
+ };
+ return go(0);
+}
+function evaluate(m,t){
+ const count=l=>l.slice().sort().join();
+ if(count(m.atoms.map(a=>a.el))!==count(t.atoms))return{ok:false,msg:`Gli atomi non corrispondono alla formula ${t.f}. Controlla quali e quanti ne hai messi.`};
+ if(m.bonds.some(b=>[m.atoms[b.a].el,m.atoms[b.b].el].some(e=>["Na","Ca","K","Mg"].includes(e))))return{ok:false,msg:"Il composto è ionico: tra metallo e anione non disegnare legami. Metti gli ioni separati, con le loro cariche."};
+ if(!sameSkeleton(m,t))return{ok:false,msg:"Controlla come sono collegati gli atomi: chi è legato a chi?"};
+ const need=t.atoms.reduce((s,e)=>s+VAL[e],0)-(t.charge||0);
+ const got=2*(m.atoms.reduce((s,a)=>s+a.lp,0)+m.bonds.reduce((s,b)=>s+b.o,0))+m.atoms.reduce((s,a)=>s+(a.r||0),0);
+ if(need!==got)return{ok:false,msg:`Il conto degli elettroni di valenza non torna: nella tua struttura ce ne sono ${got}. Guarda in quale gruppo sta ogni elemento.`+(t.charge?" Hai tenuto conto della carica dello ione?":"")};
+ for(let i=0;i<m.atoms.length;i++){
+  const el=m.atoms[i].el,n=2*(m.atoms[i].lp+bondSum(m,i))+(m.atoms[i].r||0),allowed=(t.shell&&t.shell[el])||SHELL[el];
+  if(!allowed.includes(n))return{ok:false,msg:`Il totale è giusto, ma un atomo di ${el} ha ${n} elettroni attorno invece di ${allowed.join(" o ")}.`};
+ }
+ if(m.atoms.some((a,i)=>a.q!==formal(m,i)))return{ok:false,msg:"Ricalcola le cariche formali: elettroni di valenza − elettroni non condivisi − numero di legami."};
+ const set=m.atoms.map((a,i)=>a.el+":"+formal(m,i)).sort().join();
+ const forms=(t.forms||[t.atoms.map(e=>e+":0").join()]).map(s=>s.split(",").sort().join());
+ const k=forms.indexOf(set);
+ if(k<0)return{ok:false,msg:"Il conto degli elettroni torna, ma questa distribuzione dei legami non è tra quelle accettate. Controlla le cariche formali e ridistribuisci i legami."};
+ return{ok:true,msg:`Corretto: questa è una struttura di Lewis valida per ${t.name} (${t.f}).`+(t.note?" "+t.note:"")+(t.formNotes?" "+t.formNotes[k]:"")};
+}
+/* ---- user interface ---- */
+if(typeof document!=="undefined"){
+const $=id=>document.getElementById(id),cv=$("cv");
+let cur=0,mol={atoms:[],bonds:[]},history=[],tool="atom",el=null,sel=null,drag=null;
+const HINTS={atom:"Tocca uno spazio vuoto per aggiungere l’atomo. Trascina gli atomi per spostarli.",bond:"Tocca due atomi. Ripeti per legame doppio, triplo, nessuno.",lpp:"Tocca un atomo per aggiungere una coppia solitaria.",lpm:"Tocca un atomo per togliere una coppia solitaria.",rad:"Tocca un atomo per aggiungere o togliere un elettrone spaiato.",qp:"Tocca un atomo per aumentare la carica formale.",qm:"Tocca un atomo per diminuire la carica formale.",del:"Tocca un atomo o un legame per cancellarlo."};
+const TOOLS=[["bond","Legame"],["lpp","+ coppia"],["lpm","− coppia"],["rad","e⁻ spaiato"],["qp","Carica +"],["qm","Carica −"],["del","Cancella"]];
+["Livello 1 · molecole semplici","Livello 2 · ioni e cariche formali","Livello 3 · ossiacidi e sali","Livello 4 · eccezioni all’ottetto"].forEach((label,n)=>{
+ const group=document.createElement("optgroup");group.label=label;
+ EXERCISES.forEach((e,i)=>{if((e.level||1)===n+1)group.appendChild(new Option(`L${n+1} · ${e.f} — ${e.name}`,i))});
+ $("ex").appendChild(group);
+});
+function bar(){
+ $("openpt").textContent=el?`Elemento: ${el} · cambia dalla tavola periodica`:"Scegli un elemento dalla tavola periodica";
+ $("openpt").className=tool==="atom"?"on":"";
+ $("tools").replaceChildren(...TOOLS.map(([k,l])=>btn(l,tool===k,()=>{tool=k;sel=null;bar();draw()})));
+ $("hint").textContent=HINTS[tool];
+}
+/* periodic table (main table only, no lanthanides/actinides rows); symbols listed by atomic number */
+const SYM="H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og".split(" ");
+function place(z){
+ if(z===1)return[1,1];if(z===2)return[1,18];
+ if(z<=18){const k=(z-3)%8;return[z<=10?2:3,k<2?k+1:k+11]}
+ if(z<=54)return[z<=36?4:5,(z-19)%18+1];
+ const p=z<=86?6:7,k=z-(p===6?55:87);
+ if(k<2)return[p,k+1];
+ if(k===2)return[p,3];
+ return k<17?null:[p,k-13];
+}
+function cell(tag,row,col,text){const n=document.createElement(tag);n.style.gridRow=row;n.style.gridColumn=col;if(text!=null)n.textContent=text;$("pt").appendChild(n);return n}
+function togglePT(open){$("ptwrap").hidden=!open;$("openpt").setAttribute("aria-expanded",open)}
+for(let g=1;g<=18;g++)cell("span",1,g+1,g);
+for(let p=1;p<=7;p++)cell("span",p+1,1,p);
+SYM.forEach((sym,i)=>{
+ const pos=place(i+1);if(!pos)return;
+ const b=cell("button",pos[0]+1,pos[1]+1);b.setAttribute("aria-label",sym);
+ const num=document.createElement("small");num.textContent=i+1;b.append(num,sym);
+ b.onclick=()=>{el=sym;tool="atom";sel=null;togglePT(false);bar();draw()};
+});
+$("openpt").onclick=()=>togglePT($("ptwrap").hidden);
+function btn(label,on,fn){const b=document.createElement("button");b.textContent=label;b.className=on?"on":"";b.onclick=fn;return b}
+function node(tag,attrs,text){const n=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const k in attrs)n.setAttribute(k,attrs[k]);if(text!=null)n.textContent=text;cv.appendChild(n);return n}
+/* place lone pairs in the widest free angles around the atom */
+function freeAngles(i){
+ const a=mol.atoms[i],used=mol.bonds.filter(b=>b.a===i||b.b===i).map(b=>{const o=mol.atoms[b.a===i?b.b:b.a];return Math.atan2(o.y-a.y,o.x-a.x)});
+ const out=[];
+ for(let k=0;k<a.lp+(a.r||0);k++){
+  let best=-Math.PI/2,score=-1;
+  for(let d=0;d<72;d++){
+   const t=-Math.PI/2+d*Math.PI/36,s=Math.min(7,...used.map(u=>Math.abs(Math.atan2(Math.sin(t-u),Math.cos(t-u)))));
+   if(s>score+1e-6){score=s;best=t}
+  }
+  used.push(best);out.push(best);
+ }
+ return out;
+}
+function draw(){
+ cv.replaceChildren();
+ mol.bonds.forEach((b,n)=>{
+  const p=mol.atoms[b.a],q=mol.atoms[b.b],d=Math.hypot(q.x-p.x,q.y-p.y)||1,nx=-(q.y-p.y)/d,ny=(q.x-p.x)/d;
+  for(let k=0;k<b.o;k++){const s=(k-(b.o-1)/2)*7;node("line",{x1:p.x+nx*s,y1:p.y+ny*s,x2:q.x+nx*s,y2:q.y+ny*s,stroke:"var(--fg)","stroke-width":2.5})}
+  node("line",{x1:p.x,y1:p.y,x2:q.x,y2:q.y,stroke:"transparent","stroke-width":22,"data-b":n});
+ });
+ mol.atoms.forEach((a,i)=>{
+  node("circle",{cx:a.x,cy:a.y,r:19,fill:"var(--card)",stroke:sel===i?"var(--acc)":"none","stroke-width":3,"data-a":i});
+  node("text",{x:a.x,y:a.y+8,"text-anchor":"middle","font-size":23,fill:"var(--fg)","pointer-events":"none"},a.el);
+  freeAngles(i).forEach((t,k)=>(k<a.lp?[-1,1]:[0]).forEach(s=>node("circle",{cx:a.x+25*Math.cos(t)-s*5*Math.sin(t),cy:a.y+25*Math.sin(t)+s*5*Math.cos(t),r:2.8,fill:"var(--fg)"})));
+  if(a.q)node("text",{x:a.x+17,y:a.y-20,"font-size":15,"font-weight":"bold",fill:"var(--bad)","pointer-events":"none"},(Math.abs(a.q)>1?Math.abs(a.q):"")+(a.q>0?"+":"−"));
+ });
+}
+const save=()=>{history.push(JSON.stringify(mol));if(history.length>60)history.shift()};
+const pos=e=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(cv.getScreenCTM().inverse());return{x:Math.min(340,Math.max(20,p.x)),y:Math.min(300,Math.max(20,p.y))}};
+const reset=()=>{$("msg").className="";$("msg").textContent="Disegna la struttura di Lewis, comprese tutte le coppie solitarie.";$("geo").hidden=true};
+cv.onpointerdown=e=>{
+ const a=e.target.dataset.a,b=e.target.dataset.b,p=pos(e);
+ if(a!=null){drag={i:+a,start:p,moved:false};cv.setPointerCapture(e.pointerId);return}
+ if(tool==="del"&&b!=null){save();mol.bonds.splice(+b,1);reset()}
+ else if(tool==="atom"&&!el){togglePT(true)}
+ else if(tool==="atom"&&mol.atoms.length<12){save();mol.atoms.push({el,x:p.x,y:p.y,lp:0,r:0,q:0});reset()}
+ draw();
+};
+cv.onpointermove=e=>{
+ if(!drag)return;const p=pos(e);
+ if(!drag.moved&&Math.hypot(p.x-drag.start.x,p.y-drag.start.y)<8)return;
+ if(!drag.moved){save();drag.moved=true}
+ Object.assign(mol.atoms[drag.i],p);draw();
+};
+cv.onpointercancel=()=>{drag=null};
+cv.onpointerup=()=>{
+ if(!drag)return;const{i,moved}=drag;drag=null;if(moved)return;
+ const at=mol.atoms[i];
+ if(tool==="bond"){
+  if(sel===null)sel=i;else if(sel===i)sel=null;else{
+   save();const k=mol.bonds.findIndex(b=>(b.a===sel&&b.b===i)||(b.a===i&&b.b===sel));
+   if(k<0)mol.bonds.push({a:sel,b:i,o:1});else if(mol.bonds[k].o<3)mol.bonds[k].o++;else mol.bonds.splice(k,1);
+   sel=null;reset();
+  }
+ }else if(tool==="del"){
+  save();mol.atoms.splice(i,1);
+  mol.bonds=mol.bonds.filter(b=>b.a!==i&&b.b!==i).map(b=>({a:b.a-(b.a>i),b:b.b-(b.b>i),o:b.o}));reset();
+ }else if(tool!=="atom"){
+  save();
+  if(tool==="lpp")at.lp=Math.min(4,at.lp+1);if(tool==="lpm")at.lp=Math.max(0,at.lp-1);
+  if(tool==="rad")at.r=at.r?0:1;
+  if(tool==="qp")at.q=Math.min(3,at.q+1);if(tool==="qm")at.q=Math.max(-3,at.q-1);
+  reset();
+ }
+ draw();
+};
+function geometry(t){
+ const g=$("geo");g.hidden=false;g.className="";g.textContent=(t.center?`In ${t.f}, che geometria c’è attorno a ${t.center}`:`Che geometria ha ${t.charge?"lo ione":"la molecola di"} ${t.f}`)+" (modello VSEPR)?";
+ const row=document.createElement("div");row.className="row";const out=document.createElement("div");
+ ["lineare","angolare","trigonale planare","piramidale trigonale","tetraedrica","bipiramidale trigonale","ottaedrica","a sella (altalena)","quadrato planare"].forEach(o=>row.appendChild(btn(o,false,()=>{
+  const ok=o===t.geo;g.className=ok?"ok":"no";out.textContent=ok?"Esatto. "+t.why:"No. Conta le zone elettroniche attorno all’atomo centrale, coppie solitarie comprese.";
+ })));
+ g.append(row,out);
+}
+function load(i){cur=i;$("ex").value=i;mol={atoms:[],bonds:[]};history=[];sel=null;tool="atom";el=null;togglePT(false);reset();bar();draw()}
+$("ex").onchange=e=>load(+e.target.value);
+$("next").onclick=()=>load((cur+1)%EXERCISES.length);
+$("undo").onclick=()=>{if(history.length){mol=JSON.parse(history.pop());sel=null;reset();draw()}};
+$("clear").onclick=()=>{save();mol={atoms:[],bonds:[]};sel=null;reset();draw()};
+$("check").onclick=()=>{const t=EXERCISES[cur],r=evaluate(mol,t);$("msg").textContent=r.msg;$("msg").className=r.ok?"ok":"no";$("geo").hidden=true;if(r.ok&&t.geo)geometry(t)};
+load(0);
+}
+</script>
+<script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});</script>
+</body>
+</html>
